@@ -727,7 +727,7 @@
       <div class="flex items-center justify-between mb-6 sm:mb-8 fade-in flex-wrap gap-2">
         <div class="section-eyebrow">
           <span class="live-dot"></span>
-          <span data-i18n="live_observation">Live Observation</span>
+          <span id="heroEyebrow" data-i18n="live_observation">Live Observation</span>
         </div>
         <div class="text-xs" style="color:var(--text-3)" id="dataTimestamp">—</div>
       </div>
@@ -857,7 +857,7 @@
     <!-- DETAILS -->
     <section id="details" class="mb-8 sm:mb-12">
       <div class="mb-6 sm:mb-8">
-        <div class="section-eyebrow mb-3" data-i18n="atmospheric_details">Atmospheric Details</div>
+        <div class="section-eyebrow mb-3" id="detailsEyebrow" data-i18n="atmospheric_details">Atmospheric Details</div>
         <h2 class="section-title" data-i18n="beyond_basics">Beyond the basics</h2>
       </div>
       <div class="grid md:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -930,7 +930,7 @@
           <div class="stat-label mb-4" data-i18n="precipitation">Precipitation</div>
           <div class="space-y-3">
             <div class="flex justify-between items-baseline">
-              <span class="text-xs" style="color:var(--text-2)" data-i18n="today_short">Today</span>
+              <span class="text-xs" style="color:var(--text-2)" id="precipDayLabel" data-i18n="today_short">Today</span>
               <span class="font-mono text-base"><span id="precipToday">—</span><span class="text-xs" style="color:var(--text-3)"> mm</span></span>
             </div>
             <div class="flex justify-between items-baseline">
@@ -1096,7 +1096,12 @@ const translations = {
     precip_mm_snow_cm: "{mm}mm rain + {cm}cm snow today",
     precip_mm_today: "{mm}mm precipitation today",
     snow_cm_today: "{cm}cm snow today",
-    chance_precip: "{chance}% chance of precipitation"
+    chance_precip: "{chance}% chance of precipitation",
+    forecast_label: "Forecast",
+    no_precip_day: "No precipitation expected",
+    precip_mm_snow_cm_day: "{mm}mm rain + {cm}cm snow expected",
+    precip_mm_day: "{mm}mm precipitation expected",
+    snow_cm_day: "{cm}cm snow expected"
   },
   pt: {
     title: "Atmos — Observatório Global de Meteorologia",
@@ -1196,7 +1201,12 @@ const translations = {
     precip_mm_snow_cm: "{mm}mm chuva + {cm}cm neve hoje",
     precip_mm_today: "{mm}mm precipitação hoje",
     snow_cm_today: "{cm}cm neve hoje",
-    chance_precip: "{chance}% prob. de precipitação"
+    chance_precip: "{chance}% prob. de precipitação",
+    forecast_label: "Previsão",
+    no_precip_day: "Sem precipitação esperada",
+    precip_mm_snow_cm_day: "{mm}mm de chuva + {cm}cm de neve esperados",
+    precip_mm_day: "{mm}mm de precipitação esperados",
+    snow_cm_day: "{cm}cm de neve esperados"
   }
 };
 
@@ -1598,15 +1608,61 @@ function updateHourlyHeader() {
   }
 }
 
+// ----- Selected-day data -----
+// Hoje: valores observados neste momento.
+// Outros dias: valores previstos para esse dia (ainda não aconteceu).
+
+// Média da máxima e da mínima, sem casas decimais.
+// Usa os valores já arredondados que aparecem no ecrã, na unidade escolhida.
+// x,5 sobe para a unidade seguinte; de x,0 a x,5 (exclusive) mantém a unidade.
+const avgTemp = (maxC, minC) => {
+  const max = Math.round(convertTemp(maxC));
+  const min = Math.round(convertTemp(minC));
+  return Math.round((max + min) / 2);
+};
+
+function getDayData() {
+  const w = state.weather;
+  const d = w.daily;
+  const cur = w.current;
+  const i = state.selectedDay;
+  const isToday = i === 0;
+
+  return {
+    isToday,
+    date: new Date(d.time[i]),
+    code: isToday ? cur.weather_code : d.weather_code[i],
+    temp: isToday
+      ? Math.round(convertTemp(cur.temperature_2m))
+      : avgTemp(d.temperature_2m_max[i], d.temperature_2m_min[i]),
+    feels: isToday
+      ? Math.round(convertTemp(cur.apparent_temperature))
+      : avgTemp(d.apparent_temperature_max[i], d.apparent_temperature_min[i]),
+    high: d.temperature_2m_max[i],
+    low: d.temperature_2m_min[i],
+    windSpeed: isToday ? cur.wind_speed_10m : d.wind_speed_10m_max[i],
+    windDir: isToday ? cur.wind_direction_10m : d.wind_direction_10m_dominant[i],
+    precipNow: isToday ? cur.precipitation : d.precipitation_sum[i],
+    precipChance: d.precipitation_probability_max[i] ?? 0,
+    precipDay: d.precipitation_sum[i] ?? 0,
+    snowDay: d.snowfall_sum[i] ?? 0,
+    uv: d.uv_index_max[i] ?? 0,
+    sunrise: new Date(d.sunrise[i]),
+    sunset: new Date(d.sunset[i]),
+  };
+}
+
+// "sexta-feira · 27 fev"
+const fmtSelectedDay = (date) => fmtDayLong(date) + ' · ' + fmtDateShort(date);
+
 // ----- Render: Hero -----
 function renderHero() {
   const w = state.weather;
   const loc = state.location;
   if (!w || !loc) return;
 
-  const cur = w.current;
-  const code = cur.weather_code;
-  const info = WEATHER_CODES[code] || WEATHER_CODES[0];
+  const day = getDayData();
+  const info = WEATHER_CODES[day.code] || WEATHER_CODES[0];
 
   $('#cityName').textContent = loc.name;
   $('#countryName').textContent = loc.country || '';
@@ -1617,21 +1673,25 @@ function renderHero() {
 
   $('#dataTimestamp').textContent = `${t('updated')} ${fmtTime(new Date())} UTC`;
 
-  $('#weatherIconLarge').innerHTML = weatherIcon(code, 100);
+  $('#heroEyebrow').textContent = day.isToday
+    ? t('live_observation')
+    : `${t('forecast_label')} · ${fmtSelectedDay(day.date)}`;
+
+  $('#weatherIconLarge').innerHTML = weatherIcon(day.code, 100);
   $('#conditionText').textContent = t(info.labelKey);
 
-  $('#heroTemp').innerHTML = `${Math.round(convertTemp(cur.temperature_2m))}°`;
-  $('#feelsLike').textContent = `${Math.round(convertTemp(cur.apparent_temperature))}${tempSuffix()}`;
-  $('#tempHigh').textContent = `${Math.round(convertTemp(w.daily.temperature_2m_max[0]))}°`;
-  $('#tempLow').textContent = `${Math.round(convertTemp(w.daily.temperature_2m_min[0]))}°`;
+  $('#heroTemp').innerHTML = `${day.temp}°`;
+  $('#feelsLike').textContent = `${day.feels}${tempSuffix()}`;
+  $('#tempHigh').textContent = `${Math.round(convertTemp(day.high))}°`;
+  $('#tempLow').textContent = `${Math.round(convertTemp(day.low))}°`;
 
-  $('#windSpeed').textContent = Math.round(convertWind(cur.wind_speed_10m));
+  $('#windSpeed').textContent = Math.round(convertWind(day.windSpeed));
   $('#windUnit').textContent = windSuffix();
-  $('#windDir').textContent = degToCompass(cur.wind_direction_10m);
-  $('#windDirDeg').textContent = cur.wind_direction_10m;
+  $('#windDir').textContent = degToCompass(day.windDir);
+  $('#windDirDeg').textContent = Math.round(day.windDir);
 
-  $('#precipNow').textContent = round(cur.precipitation, 1) ?? 0;
-  $('#precipChance').textContent = w.daily.precipitation_probability_max[0] ?? 0;
+  $('#precipNow').textContent = round(day.precipNow, 1) ?? 0;
+  $('#precipChance').textContent = day.precipChance;
 }
 
 // ----- Render: Hourly Chart -----
@@ -1855,6 +1915,8 @@ function selectDay(day) {
     card.classList.toggle('selected', i === day);
   });
 
+  renderHero();
+  renderDetails();
   updateHourlyHeader();
   renderHourlyChart();
   renderHourCards();
@@ -1928,36 +1990,46 @@ function renderDetails() {
   const w = state.weather;
   if (!w) return;
 
-  const sunrise = new Date(w.daily.sunrise[0]);
-  const sunset = new Date(w.daily.sunset[0]);
+  const day = getDayData();
+
+  $('#detailsEyebrow').textContent = day.isToday
+    ? t('atmospheric_details')
+    : `${t('atmospheric_details')} · ${fmtSelectedDay(day.date)}`;
+
+  // --- Sol ---
+  const sunrise = day.sunrise;
+  const sunset = day.sunset;
   $('#sunrise').textContent = fmtTime(sunrise);
   $('#sunset').textContent = fmtTime(sunset);
 
+  // Hoje: posição do sol agora. Outros dias: posição esperada à mesma hora do dia.
   const now = new Date();
-  const localNow = formatLocalTime(now, w.utc_offset_seconds);
+  const refTime = formatLocalTime(now, w.utc_offset_seconds);
+  refTime.setDate(refTime.getDate() + state.selectedDay);
   const dayMs = sunset - sunrise;
-  const elapsed = localNow - sunrise;
+  const elapsed = refTime - sunrise;
   let sunPct = elapsed / dayMs;
   let isDay = sunPct >= 0 && sunPct <= 1;
 
+  const sunDot = $('#sunDot');
+  const arcFill = $('#sunArcFill');
   if (isDay) {
     const x = 10 + sunPct * 180;
     const t = sunPct;
     const y = (1-t)*(1-t)*90 + 2*(1-t)*t*(-20) + t*t*90;
-    const sunDot = $('#sunDot');
     sunDot.setAttribute('cx', x);
     sunDot.setAttribute('cy', y);
     sunDot.setAttribute('fill', '#f5b942');
-    const arcFill = $('#sunArcFill');
     arcFill.style.strokeDashoffset = 600 - (600 * sunPct);
   } else {
-    const sunDot = $('#sunDot');
     sunDot.setAttribute('cx', 100);
     sunDot.setAttribute('cy', -10);
     sunDot.setAttribute('fill', '#a8a195');
+    arcFill.style.strokeDashoffset = 600;
   }
 
-  const uv = w.daily.uv_index_max[0] ?? 0;
+  // --- Índice UV ---
+  const uv = day.uv;
   $('#uvValue').textContent = Math.round(uv);
   let uvKey = 'uv_low', uvColor = 'var(--green)';
   if (uv >= 11) { uvKey = 'uv_extreme'; uvColor = 'var(--red)'; }
@@ -1968,30 +2040,41 @@ function renderDetails() {
   $('#uvValue').style.color = uvColor;
   $('#uvMarker').style.left = `${Math.min(100, (uv / 11) * 100)}%`;
 
-  const cur = w.current;
+  // --- Direção do vento ---
   const compassArrow = $('#compassArrow');
   // 180° adicionados para a seta apontar no sentido do fluxo do vento
   // (o valor de direção do vento indica de onde o vento vem, não para onde vai)
-  compassArrow.style.transform = `translate(-50%, -100%) rotate(${cur.wind_direction_10m + 180}deg)`;
-  $('#compassSpeed').textContent = `${Math.round(convertWind(cur.wind_speed_10m))}`;
-  $('#compassDir').textContent = degToCompass(cur.wind_direction_10m);
-  
+  compassArrow.style.transform = `translate(-50%, -100%) rotate(${day.windDir + 180}deg)`;
+  $('#compassSpeed').textContent = `${Math.round(convertWind(day.windSpeed))}`;
+  $('#compassDir').textContent = degToCompass(day.windDir);
+
   $('#compN').textContent = COMPASS_DIRS[state.lang][0];
   $('#compE').textContent = COMPASS_DIRS[state.lang][4];
   $('#compS').textContent = COMPASS_DIRS[state.lang][8];
   $('#compW').textContent = COMPASS_DIRS[state.lang][12];
 
-  const precipToday = w.daily.precipitation_sum[0] ?? 0;
-  const precipMaxChance = w.daily.precipitation_probability_max[0] ?? 0;
-  const snowToday = w.daily.snowfall_sum[0] ?? 0;
+  // --- Precipitação ---
+  const precipToday = day.precipDay;
+  const precipMaxChance = day.precipChance;
+  const snowToday = day.snowDay;
+  const dayName = fmtDayShort(day.date);
+  $('#precipDayLabel').textContent = day.isToday
+    ? t('today_short')
+    : dayName.charAt(0).toLocaleUpperCase(getLocale()) + dayName.slice(1);
   $('#precipToday').textContent = round(precipToday, 1);
   $('#precipMaxChance').textContent = precipMaxChance;
   $('#snowToday').textContent = round(snowToday, 1);
 
-  let summary = t('no_precip_today');
-  if (precipToday > 0 && snowToday > 0) summary = t('precip_mm_snow_cm', { mm: round(precipToday,1), cm: round(snowToday,1) });
-  else if (precipToday > 0) summary = t('precip_mm_today', { mm: round(precipToday,1) });
-  else if (snowToday > 0) summary = t('snow_cm_today', { cm: round(snowToday,1) });
+  // Hoje: "... hoje". Outros dias: "... esperados"
+  const keyNone = day.isToday ? 'no_precip_today' : 'no_precip_day';
+  const keyBoth = day.isToday ? 'precip_mm_snow_cm' : 'precip_mm_snow_cm_day';
+  const keyRain = day.isToday ? 'precip_mm_today' : 'precip_mm_day';
+  const keySnow = day.isToday ? 'snow_cm_today' : 'snow_cm_day';
+
+  let summary = t(keyNone);
+  if (precipToday > 0 && snowToday > 0) summary = t(keyBoth, { mm: round(precipToday,1), cm: round(snowToday,1) });
+  else if (precipToday > 0) summary = t(keyRain, { mm: round(precipToday,1) });
+  else if (snowToday > 0) summary = t(keySnow, { cm: round(snowToday,1) });
   else if (precipMaxChance > 30) summary = t('chance_precip', { chance: precipMaxChance });
   $('#precipSummary').textContent = summary;
 }
